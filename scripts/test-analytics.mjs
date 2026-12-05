@@ -4,7 +4,7 @@ const server = await createServer({ configFile: false, server: { middlewareMode:
 try {
  const analytics = await server.ssrLoadModule('/lib/analytics.ts');
  const attribution = await server.ssrLoadModule('/lib/attribution.ts');
- const { quoteSchema } = await server.ssrLoadModule('/lib/quote-schema.ts');
+ const { parseQuoteSubmission } = await server.ssrLoadModule('/lib/quote-schema.ts');
  const values = new Map([['bb_analytics_debug','true']]);
  const sessions = new Map(); let sessionWrites = 0; let blocked = false;
  globalThis.localStorage = { getItem: key => { if (blocked) throw Error('blocked'); return values.get(key) ?? null; }, setItem: (key,value) => { if (blocked) throw Error('blocked'); values.set(key,value); }, removeItem: key => { if (blocked) throw Error('blocked'); values.delete(key); } };
@@ -29,10 +29,20 @@ try {
  analytics.requestGaIds(attribution.saveGaId);
  const gets = window.dataLayer.filter(entry => entry[0] === 'get');
  assert.deepEqual(gets.map(entry => entry[2]),['client_id','session_id']);
- gets[0][3]('12345.67890'); gets[1][3]('1234567');
+ gets[0][3]('12345.67890'); gets[1][3](1234567);
  assert.equal(attribution.readAttribution().clientId,'12345.67890');
- assert.equal(attribution.readAttribution().sessionId,'1234567');
- analytics.setGooglePageContext(analytics.pageFields(location.pathname,document.referrer),attribution.campaignFromLocation());
+ assert.equal(attribution.readAttribution().sessionId,'1234567','numeric GA4 session ID is normalized');
+ for (const invalid of [-1,1.5,Number.NaN,Number.MAX_SAFE_INTEGER+1,'1234567890123456']) gets[1][3](invalid);
+ assert.equal(attribution.readAttribution().sessionId,'1234567','invalid session IDs are ignored');
+ analytics.setGooglePageContext({page_location:'https://breezeblockusa.com/private?email=private@example.com',page_title:'Private Person',page_referrer:document.referrer},attribution.campaignFromLocation());
+ const initialContext = window.dataLayer.find(entry => entry?.page_location);
+ assert.equal(initialContext.page_location,'https://breezeblockusa.com/breeze-blocks/');
+ assert.equal(initialContext.page_title,'/breeze-blocks/');
+ assert.equal(initialContext.page_referrer,'https://google.com/');
+ assert.equal(initialContext.campaign_source,'google');
+ assert(!JSON.stringify(initialContext).includes('private@example.com'));
+ window.dataLayer.push({'gtm.start':Date.now(),event:'gtm.js'});
+ assert(window.dataLayer.indexOf(initialContext)<window.dataLayer.findIndex(entry=>entry?.event==='gtm.js'),'sanitized DLV context precedes GTM Initialization');
  const pageSet = window.dataLayer.find(entry => entry[0] === 'set');
  assert.equal(pageSet[1].page_location,'https://breezeblockusa.com/breeze-blocks/');
  assert.equal(pageSet[1].campaign_source,'google');
@@ -76,11 +86,14 @@ try {
  assert.deepEqual(second.first,first.first,'first touch survives a later visit');
  assert.equal(second.latest.source,'bing','latest non-direct touch updates');
  const base = { id: crypto.randomUUID(), name: 'Local QA', email: 'qa@example.invalid' };
- assert(quoteSchema.safeParse({ ...base, attribution: { first: second.first, latest: second.latest } }).success);
- assert.equal(quoteSchema.safeParse({ ...base, attribution: { first: { ...second.first, source: 'private@example.com' } } }).success,false);
- assert.equal(quoteSchema.safeParse({ ...base, attribution: { first: { ...second.first, landing: '/private-name/' } } }).success,false);
- assert.equal(quoteSchema.safeParse({ ...base, attribution: { first: { ...second.first, acquiredAt: Date.now()-91*86400000 } } }).success,false);
- assert(quoteSchema.safeParse({ ...base, attribution: { source: 'legacy' } }).success,'old payload remains accepted');
+ assert.equal(parseQuoteSubmission({ ...base, attribution: { first: second.first, latest: second.latest } }).data.attribution.first.source,first.first.source);
+ for (const invalid of [null,'bad',{first:{...second.first,source:'private@example.com'}},{first:{...second.first,landing:'/private-name/'}},{first:{...second.first,acquiredAt:Date.now()-91*86400000}}]) {
+  const parsed=parseQuoteSubmission({...base,attribution:invalid});
+  assert(parsed.success,'valid enquiry survives malformed optional attribution');
+  assert.equal(parsed.data.attribution,undefined,'invalid attribution is discarded');
+ }
+ assert.equal(parseQuoteSubmission({ ...base, attribution: { source: 'legacy' } }).data.attribution,undefined,'old payload remains accepted');
+ assert.equal(parseQuoteSubmission({...base,email:'invalid',attribution:{first:second.first}}).success,false,'invalid core enquiry remains rejected');
  const leadId = crypto.randomUUID();
  assert.equal(analytics.reserveLeadEvent(leadId),true);
  assert.equal(analytics.reserveLeadEvent(leadId),false,'conversion ID deduplicated');

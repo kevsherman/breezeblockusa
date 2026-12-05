@@ -1,5 +1,5 @@
 import { env, waitUntil } from 'cloudflare:workers';
-import { quoteSchema } from '@/lib/quote-schema';
+import { parseQuoteSubmission } from '@/lib/quote-schema';
 import { insertEnquiry } from '@/lib/quote-persistence';
 import { processNotifications } from '@/lib/notifications';
 export const dynamic='force-dynamic';
@@ -36,7 +36,7 @@ export async function POST(request:Request){
  if(tooLarge)return response({error:'Please shorten your project notes.'},413);
  let input:unknown;
  try{input=JSON.parse(text);}catch{return response({error:'Please check your form and try again.'},400);}
- const parsed=quoteSchema.safeParse(input);
+ const parsed=parseQuoteSubmission(input);
  if(!parsed.success)return response({error:'Please check your name, email, message, and any optional details.'},400);
  const data=parsed.data;
  if(data.website)return response({error:'Your submission could not be accepted.'},400);

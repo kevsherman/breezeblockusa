@@ -86,21 +86,32 @@ export function consentCommand(state: 'granted' | 'denied', mode: 'default' | 'u
 }
 export function setGooglePageContext(fields: ReturnType<typeof pageFields>, campaign?: Partial<Record<'source'|'medium'|'campaign'|'content'|'term', string>>) {
  if (!consented()) return;
- currentPageContext = fields;
+ const safeFields = pageFields(location.pathname, fields.page_referrer);
+ currentPageContext = safeFields;
  currentContextPath = normalizePath(location.pathname);
  consentCommand('granted', 'update');
- const values: Record<string, string> = { ...fields };
- if (campaign?.source) values.campaign_source = campaign.source;
- if (campaign?.medium) values.campaign_medium = campaign.medium;
- if (campaign?.campaign) values.campaign_name = campaign.campaign;
- if (campaign?.content) values.campaign_content = campaign.content;
- if (campaign?.term) values.campaign_term = campaign.term;
+ const values: Record<string, string> = { ...safeFields };
+ const safeCampaign = (value: unknown) => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(value) && !/\d{7,}/.test(value) ? value : undefined;
+ const source = safeCampaign(campaign?.source), medium = safeCampaign(campaign?.medium), name = safeCampaign(campaign?.campaign), content = safeCampaign(campaign?.content), term = safeCampaign(campaign?.term);
+ if (source) values.campaign_source = source;
+ if (medium) values.campaign_medium = medium;
+ if (name) values.campaign_name = name;
+ if (content) values.campaign_content = content;
+ if (term) values.campaign_term = term;
+ // GTM Initialization triggers can read these DLVs before any event tag runs.
+ window.dataLayer ||= [];
+ window.dataLayer.push({ page_location: safeFields.page_location, page_title: safeFields.page_title, page_referrer: safeFields.page_referrer,
+  campaign_source: values.campaign_source, campaign_medium: values.campaign_medium, campaign_name: values.campaign_name,
+  campaign_content: values.campaign_content, campaign_term: values.campaign_term });
  window.gtag?.('set', { ...values, send_page_view: false });
 }
 export function requestGaIds(onValue: (name: 'clientId' | 'sessionId', value: string) => void) {
  if (!consented() || !window.gtag) return;
  for (const [field, name] of [['client_id','clientId'],['session_id','sessionId']] as const) {
-  try { window.gtag('get', measurementId, field, (value: unknown) => { if (consented() && typeof value === 'string' && (field === 'client_id' ? /^\d{1,12}\.\d{1,12}$/.test(value) : /^\d{1,15}$/.test(value))) onValue(name, value); }); } catch {}
+  try { window.gtag('get', measurementId, field, (value: unknown) => {
+   const normalized = field === 'session_id' && typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? String(value) : value;
+   if (consented() && typeof normalized === 'string' && (field === 'client_id' ? /^\d{1,12}\.\d{1,12}$/.test(normalized) : /^\d{1,15}$/.test(normalized))) onValue(name, normalized);
+  }); } catch {}
  }
 }
 export function track(event: AnalyticsEvent, params: Parameters = {}) {

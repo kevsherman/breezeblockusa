@@ -1,7 +1,6 @@
-import type { z } from 'zod';
-import type { quoteSchema } from './quote-schema';
+import type { QuoteSubmission } from './quote-schema';
 
-export async function insertEnquiry(db: D1Database, data: z.infer<typeof quoteSchema>, now = Date.now()) {
+export async function insertEnquiry(db: D1Database, data: QuoteSubmission, now = Date.now()) {
  const payload = JSON.stringify({ ...data, website: undefined, attribution: undefined });
  const attribution = data.attribution?.first ? JSON.stringify(data.attribution) : null;
  try {
