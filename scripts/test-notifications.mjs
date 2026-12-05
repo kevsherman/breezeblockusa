@@ -5,7 +5,7 @@ import { processNotifications, notificationMessage } from '../lib/notifications.
 
 // Exercise the production SQL against a real SQLite database. All sends are mocked.
 const sqlite = new DatabaseSync(':memory:');
-for (const path of ['drizzle/0000_flawless_charles_xavier.sql','drizzle/0001_lazy_crusher_hogan.sql']) {
+for (const path of ['drizzle/0000_flawless_charles_xavier.sql','drizzle/0001_lazy_crusher_hogan.sql','drizzle/0002_analytics_attribution.sql']) {
  sqlite.exec(readFileSync(path,'utf8'));
 }
 const db = { prepare(sql) {

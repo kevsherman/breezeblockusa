@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'vite';
+const server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false }, resolve: { alias: { '@': process.cwd() } } });
+try {
+ const { track, safePath, consentCommand } = await server.ssrLoadModule('/lib/analytics.ts');
+ const { quoteSchema } = await server.ssrLoadModule('/lib/quote-schema.ts');
+ const values = new Map([['bb_analytics_debug','true']]);
+ globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key,value) };
+ globalThis.location = { hostname: 'localhost', pathname: '/breeze-blocks/' };
+ Object.defineProperty(globalThis.navigator, 'globalPrivacyControl', { value: false, configurable: true });
+ globalThis.window = { dataLayer: [] };
+ track('page_view', { page_location: 'https://breezeblockusa.com/breeze-blocks/' });
+ assert.equal(window.dataLayer.length,0,'no event before consent');
+ values.set('bb_analytics_consent','granted');
+ consentCommand('granted','update');
+ track('catalog_filter',{filter_type:'pattern',filter_value:'Four Leaf',page_location:'https://breezeblockusa.com/request-a-quote/?email=private@example.com'});
+ assert.equal(window.dataLayer.length,3);
+ assert.deepEqual(window.dataLayer[1].ecommerce,null);
+ assert.equal(window.dataLayer[2].filter_value,'Four Leaf');
+ assert.equal(window.dataLayer[2].page_location,undefined,'query string must be dropped');
+ track('catalog_search',{search_category:'results',filter_value:'private@example.com'});
+ assert.equal(window.dataLayer[4].filter_value,undefined,'unrestricted search must be dropped');
+ assert.equal(safePath('/request-a-quote/?email=private@example.com'),'/request-a-quote/');
+ assert.equal(safePath('/john-smith/'),'/other/');
+ const base = { id: crypto.randomUUID(), name: 'Local QA', email: 'qa@example.invalid' };
+ const touch = { source: 'google', medium: 'organic', campaign: '', content: '', term: '', landing: '/breeze-blocks/', referrer: 'google.com', acquiredAt: Date.now() };
+ assert(quoteSchema.safeParse({ ...base, attribution: { first: touch } }).success,'validated attribution accepted');
+ assert(quoteSchema.safeParse({ ...base, attribution: { first: { ...touch, landing: '/private-name/' } } }).success === false,'arbitrary landing path rejected');
+ assert(quoteSchema.safeParse({ ...base, attribution: { first: { ...touch, acquiredAt: Date.now() - 91 * 86400000 } } }).success === false,'expired touch rejected');
+ assert(quoteSchema.safeParse({ ...base, attribution: { source: 'old-client' } }).success,'legacy attribution payload accepted');
+ values.set('bb_analytics_consent','denied');
+ track('generate_lead',{lead_type:'quote'});
+ assert.equal(window.dataLayer.length,5,'withdrawal stops events');
+ console.log('PASS: consent gate, clearing, categorical values, URL sanitization and withdrawal.');
+} finally { await server.close(); }

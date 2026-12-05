@@ -44,7 +44,7 @@ export async function POST(request:Request){
   const existing=await env.DB.prepare('SELECT id FROM enquiries WHERE id = ? AND email = ?').bind(data.id,data.email).first();
   if(existing)return savedResponse(data.id);
   const now=Date.now();
-  const result=await env.DB.prepare('INSERT INTO enquiries (id,created_at,email,name,payload,status,notification_status) SELECT ?,?,?,?, ?, ?, ? WHERE (SELECT COUNT(*) FROM enquiries WHERE email = ? AND created_at > ?) < 3').bind(data.id,now,data.email,data.name,JSON.stringify({...data,website:undefined}),'new','pending',data.email,now-600000).run();
+  const result=await env.DB.prepare('INSERT INTO enquiries (id,created_at,email,name,payload,attribution,status,notification_status) SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM enquiries WHERE email = ? AND created_at > ?) < 3').bind(data.id,now,data.email,data.name,JSON.stringify({...data,website:undefined,attribution:undefined}),data.attribution?.first?JSON.stringify(data.attribution):null,'new','pending',data.email,now-600000).run();
   if(!result.meta.changes)return response({error:'Several enquiries have already been received for this email. Please wait ten minutes before trying again.'},429);
   return savedResponse(data.id,201);
  }catch{return response({error:'We could not confirm your enquiry was saved. Please retry; the same request will not be saved twice.'},503);}

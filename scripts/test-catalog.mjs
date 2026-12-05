@@ -19,7 +19,7 @@ for(const p of data){
  const quote=[...html.matchAll(/href="([^"]*request-a-quote[^\"]*)"/g)].map(m=>m[1].replaceAll('&amp;','&')).find(url=>url.includes('pattern='));assert(quote);
  const q=new URL(quote,base).searchParams;assert.equal(q.get('pattern'),p.title);assert.equal(q.get('finish'),p.finish);
  for(const img of p.images){assert((await fs.stat('public'+img)).size>0)}
- for(const doc of p.documents)assert.equal(new URL(doc.url).protocol,'https:');
+ for(const doc of p.documents){if(doc.url.startsWith('/'))assert((await fs.stat('public'+doc.url)).size>0);else assert.equal(new URL(doc.url).protocol,'https:')}
 }
 for(const pattern of patterns){const r=await fetch(base+`/breeze-blocks/${pattern}/`);assert.equal(r.status,200)}
 assert.equal((await fetch(base+'/breeze-blocks/empress/not-a-product/')).status,404);

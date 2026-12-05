@@ -1,5 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import { captureAttribution, readAttribution } from '@/lib/attribution';
+import { category, knownProduct, patternValue, track } from '@/lib/analytics';
 
 export default function QuoteForm({ trade = false }: { trade?: boolean }) {
  const [busy, setBusy] = useState(false);
@@ -9,6 +11,8 @@ export default function QuoteForm({ trade = false }: { trade?: boolean }) {
  const form = useRef<HTMLFormElement>(null);
  const success = useRef<HTMLDivElement>(null);
  const requestId = useRef('');
+ const started = useRef(false);
+ const converted = useRef(false);
 
  useEffect(() => {
   requestId.current = crypto.randomUUID();
@@ -36,25 +40,34 @@ export default function QuoteForm({ trade = false }: { trade?: boolean }) {
    data.interest = 'trade';
    data.notes = `City / State: ${data.location}\nProfession: ${data.profession}\nWebsite: ${data.companyWebsite}\n\n${data.notes}`;
   }
-  let attribution = {};
-  try { attribution = JSON.parse(sessionStorage.getItem('bb_first_source') || '{}'); } catch {}
+  captureAttribution();
+  const attribution = readAttribution();
+  const leadType = category(data.interest, ['quote','trade','samples','technical']) || 'quote';
+  const product = knownProduct(data.pattern);
   try {
    const response = await fetch('/api/quotes', {
     method: 'POST', signal: AbortSignal.timeout(20000), headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...data, id: requestId.current, attribution }),
+    body: JSON.stringify({ ...data, id: requestId.current, ...(attribution.first ? { attribution } : {}) }),
    });
    const result = await response.json() as { id?: string; error?: string };
    if (!response.ok) throw new Error(result.error || 'Please try again.');
    if (!result.id) throw new Error('We could not confirm your message. Please retry.');
    setSaved(result.id);
-   window.dispatchEvent(new CustomEvent('breezeblock:quote-saved', { detail: { interest: data.interest } }));
+   let previouslyTracked = false;
+   try { const ids = JSON.parse(sessionStorage.getItem('bb_tracked_leads') || '[]') as string[]; previouslyTracked = ids.includes(result.id); if (!previouslyTracked) sessionStorage.setItem('bb_tracked_leads', JSON.stringify([...ids.slice(-49), result.id])); } catch {}
+   if (!converted.current && !previouslyTracked) {
+    converted.current = true;
+    try { window.dispatchEvent(new CustomEvent('breezeblock:quote-saved', { detail: { id: result.id, interest: leadType } }));
+     track('generate_lead', { lead_type: leadType, form_type: trade ? 'trade' : 'contact', product_pattern: patternValue(data.pattern), product_size: product?.size, product_finish: category(data.finish, ['White','Grey']), project_region: category(data.region, ['Washington','Oregon','Idaho','Montana','Other']) }); } catch {}
+   }
   } catch (reason) {
+   track('form_error', { form_type: trade ? 'trade' : 'contact', lead_type: leadType, error_type: reason instanceof Error && reason.name === 'TimeoutError' ? 'timeout' : 'submission' });
    setError(reason instanceof Error && reason.name === 'TimeoutError' ? 'The connection took too long. Please retry; your message reference will prevent duplicates.' : reason instanceof Error ? reason.message : 'Please try again. Your message has not been confirmed.');
   } finally { setBusy(false); }
  }
 
  if (saved) return <div className="success" ref={success} tabIndex={-1} role="status"><p className="eyebrow">Message received</p><h2>Thank you for reaching out.</h2><p>Your message has been saved. We’ll reply by email to discuss the next steps.</p><p className="fine-print">Reference: {saved}</p></div>;
- return <form className="quote-form simple-contact-form" ref={form} onSubmit={submit}>
+ return <form className="quote-form simple-contact-form" ref={form} onSubmit={submit} onInvalidCapture={() => track('form_error', { form_type: trade ? 'trade' : 'contact', error_type: 'validation' })} onChange={event => { if (!started.current && (event.target as unknown as HTMLInputElement).name !== 'website') { started.current = true; track('form_start', { form_type: trade ? 'trade' : 'contact', lead_type: trade ? 'trade' : 'quote' }); } }}>
   <input type="hidden" name="interest" defaultValue={trade ? 'trade' : 'quote'}/><input type="hidden" name="pattern"/><input type="hidden" name="finish" defaultValue="Not sure yet"/><input type="hidden" name="region" defaultValue="Other"/><input type="hidden" name="quantity"/>
   {context && <p className="contact-context">Regarding: {context}</p>}
   <div className="fields">
