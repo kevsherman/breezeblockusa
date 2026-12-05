@@ -1,5 +1,6 @@
 import { env, waitUntil } from 'cloudflare:workers';
-import { quoteSchema } from '@/lib/quote-schema';
+import { parseQuoteSubmission } from '@/lib/quote-schema';
+import { insertEnquiry } from '@/lib/quote-persistence';
 import { processNotifications } from '@/lib/notifications';
 export const dynamic='force-dynamic';
 const response=(body:unknown,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
@@ -35,7 +36,7 @@ export async function POST(request:Request){
  if(tooLarge)return response({error:'Please shorten your project notes.'},413);
  let input:unknown;
  try{input=JSON.parse(text);}catch{return response({error:'Please check your form and try again.'},400);}
- const parsed=quoteSchema.safeParse(input);
+ const parsed=parseQuoteSubmission(input);
  if(!parsed.success)return response({error:'Please check your name, email, message, and any optional details.'},400);
  const data=parsed.data;
  if(data.website)return response({error:'Your submission could not be accepted.'},400);
@@ -43,8 +44,7 @@ export async function POST(request:Request){
  try{
   const existing=await env.DB.prepare('SELECT id FROM enquiries WHERE id = ? AND email = ?').bind(data.id,data.email).first();
   if(existing)return savedResponse(data.id);
-  const now=Date.now();
-  const result=await env.DB.prepare('INSERT INTO enquiries (id,created_at,email,name,payload,status,notification_status) SELECT ?,?,?,?, ?, ?, ? WHERE (SELECT COUNT(*) FROM enquiries WHERE email = ? AND created_at > ?) < 3').bind(data.id,now,data.email,data.name,JSON.stringify({...data,website:undefined}),'new','pending',data.email,now-600000).run();
+  const result=await insertEnquiry(env.DB,data);
   if(!result.meta.changes)return response({error:'Several enquiries have already been received for this email. Please wait ten minutes before trying again.'},429);
   return savedResponse(data.id,201);
  }catch{return response({error:'We could not confirm your enquiry was saved. Please retry; the same request will not be saved twice.'},503);}

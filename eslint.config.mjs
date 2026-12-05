@@ -5,6 +5,11 @@ import nextTs from "eslint-config-next/typescript";
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
+  {
+    // This Vinext site intentionally uses regular document navigation in its
+    // existing content. The Next.js Link-only rule does not fit that routing.
+    rules: { "@next/next/no-html-link-for-pages": "off" },
+  },
   globalIgnores([
     "dist/**",
     ".vinext/**",
