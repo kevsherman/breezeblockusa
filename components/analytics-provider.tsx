@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { campaignFromLocation, captureAttribution, clearAttribution, saveGaId } from '@/lib/attribution';
-import { category, clearAnalyticsStorage, clearGaCookies, consentCommand, consented, enabledHost, flushPendingEvents, getConsentChoice, gpc, item, knownProduct, normalizePath, pageFields, recordPageViewPath, requestGaIds, resetPageViewDedup, safePath, setConsentChoice, setGooglePageContext, track } from '@/lib/analytics';
+import { category, clearAnalyticsStorage, clearGaCookies, consentCommand, consented, enabledHost, flushPendingEvents, getConsentChoice, gpc, item, knownProduct, normalizePath, pageFields, recordPageViewPath, requestGaIds, resetPageViewDedup, safePath, setConsentChoice, setDefaultAnalyticsAllowed, setGooglePageContext, track } from '@/lib/analytics';
 import { products, productPath } from '@/lib/catalog';
 
 let loaded = false;
@@ -30,20 +30,23 @@ function page() {
  if (fields.page_location.endsWith('/inspiration/')) track('view_gallery');
  if (fields.page_location.endsWith('/delivery/')) track('view_shipping');
 }
-export default function AnalyticsProvider() {
+export default function AnalyticsProvider({optOut}:{optOut:boolean}) {
  const pathname = usePathname();
  const [choice, setChoice] = useState<'granted' | 'denied' | null>(null);
  const [open, setOpen] = useState(false);
+ const [ready, setReady] = useState(false);
  useEffect(() => {
-  consentCommand('denied', 'default');
+  setDefaultAnalyticsAllowed(optOut);
   const stored = getConsentChoice();
   if (gpc()) { setConsentChoice('denied'); clearAttribution(); clearAnalyticsStorage(); clearGaCookies(); }
-  queueMicrotask(() => setChoice(gpc() ? 'denied' : stored));
-  if (consented()) { consentCommand('granted', 'update'); page(); loadGtm(); requestGaIds(saveGaId); }
+  const active=consented();
+  consentCommand(active ? 'granted' : 'denied', 'default');
+  queueMicrotask(() => { setChoice(gpc() ? 'denied' : stored); setReady(true); });
+  if (active) { page(); loadGtm(); requestGaIds(saveGaId); if (optOut && stored === null) window.dispatchEvent(new Event('breezeblock:analytics-consent-granted')); }
   const onOpen = () => setOpen(true);
   window.addEventListener('breezeblock:cookie-settings', onOpen);
   return () => window.removeEventListener('breezeblock:cookie-settings', onOpen);
- }, []);
+ }, [optOut]);
  useEffect(() => { page(); }, [pathname]);
  useEffect(() => {
   const onClick = (event: MouseEvent) => {
@@ -75,6 +78,6 @@ export default function AnalyticsProvider() {
   if (value === 'granted') { resetPageViewDedup(); page(); loadGtm(); requestGaIds(saveGaId); window.dispatchEvent(new Event('breezeblock:analytics-consent-granted')); }
   else { clearAttribution(); clearAnalyticsStorage(); clearGaCookies(); resetPageViewDedup(); if (loaded) location.reload(); }
  }
- if (!enabledHost() || (choice !== null && !open)) return null;
- return <div className="cookie-preferences" role="dialog" aria-modal="false" aria-label="Analytics preferences"><p>We use optional analytics to understand how visitors use the site. Your choice won’t affect enquiries. {gpc() ? 'Your browser’s Global Privacy Control keeps analytics off.' : ''}</p><div><button type="button" onClick={() => choose('denied')}>Decline analytics</button><button type="button" disabled={gpc()} onClick={() => choose('granted')}>Accept analytics</button>{choice !== null && <button type="button" onClick={() => setOpen(false)}>Close</button>}</div></div>;
+ if (!enabledHost() || !ready || (!open && (optOut || choice !== null))) return null;
+ return <div className="cookie-preferences" role="dialog" aria-modal="false" aria-label="Analytics preferences"><p>{optOut ? 'Analytics are on to help us understand site use. You can turn them off at any time.' : 'Choose whether to allow optional analytics. Your choice won’t affect enquiries.'} {gpc() ? 'Your browser’s Global Privacy Control keeps analytics off.' : ''}</p><div><button type="button" onClick={() => choose('denied')}>Turn off analytics</button><button type="button" disabled={gpc()} onClick={() => choose('granted')}>Allow analytics</button>{(choice !== null || optOut) && <button type="button" onClick={() => setOpen(false)}>Close</button>}</div></div>;
 }

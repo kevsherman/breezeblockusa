@@ -13,6 +13,7 @@ const keys: ParameterKey[] = ['lead_type','product_pattern','product_size','prod
 const contentPaths = Object.keys(pages).map(key => `/${key}/`);
 const knownPaths = new Set(['/', '/breeze-blocks/', '/inspiration/', '/trade/', '/request-a-quote/', ...contentPaths]);
 let memoryConsent: 'granted' | 'denied' | null = null;
+let defaultAnalyticsAllowed = false;
 const sentLeads = new Set<string>();
 let currentPageContext: ReturnType<typeof pageFields> | null = null;
 let currentContextPath = '';
@@ -23,10 +24,15 @@ export const resetPageViewDedup = () => { lastNavigation = ''; currentPageContex
 export function flushPendingEvents() { if (!consented()) { pendingEvents.length = 0; return; } const current = normalizePath(location.pathname); const events = pendingEvents.splice(0).filter(entry => entry.path === current); for (const entry of events) track(entry.event, entry.params); }
 export const getConsentChoice = () => { try { const value = localStorage.getItem(consentKey); return value === 'granted' || value === 'denied' ? value : memoryConsent; } catch { return memoryConsent; } };
 export const setConsentChoice = (value: 'granted' | 'denied') => { memoryConsent = value; try { localStorage.setItem(consentKey, value); } catch { /* session-only choice */ } };
+export const setDefaultAnalyticsAllowed = (allowed: boolean) => {
+ defaultAnalyticsAllowed = false;
+ if (!allowed) return;
+ try { localStorage.setItem('bb_analytics_storage_check','1'); localStorage.removeItem('bb_analytics_storage_check'); defaultAnalyticsAllowed = true; } catch { /* a default opt-out cannot be honored across reloads without storage */ }
+};
 export const debugEnabled = () => { try { return typeof location !== 'undefined' && location.hostname === 'localhost' && localStorage.getItem(debugKey) === 'true'; } catch { return false; } };
 export const enabledHost = () => typeof location !== 'undefined' && (location.hostname === 'breezeblockusa.com' || debugEnabled());
 export const gpc = () => typeof navigator !== 'undefined' && (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl === true;
-export const consented = () => enabledHost() && !gpc() && getConsentChoice() === 'granted';
+export const consented = () => { const choice=getConsentChoice(); return enabledHost() && !gpc() && (choice === 'granted' || (choice === null && defaultAnalyticsAllowed)); };
 export const normalizePath = (path: string) => { const raw = path.split(/[?#]/, 1)[0].replace(/\/+/g, '/'); return raw === '/' ? '/' : `/${raw.replace(/^\/+|\/+$/g, '')}/`; };
 export const safePath = (path: string) => {
  const clean = normalizePath(path);
