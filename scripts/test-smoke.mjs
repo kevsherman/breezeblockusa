@@ -4,6 +4,8 @@ assert(['127.0.0.1','localhost'].includes(new URL(base).hostname),'Test fixtures
 const paths=['/','/breeze-blocks/','/breeze-blocks/four-leaf/','/breeze-blocks/empress/','/breeze-blocks/square-on-square/','/service-areas/','/service-areas/washington/','/service-areas/idaho/','/service-areas/oregon/','/trade/','/delivery/','/privacy/','/returns/','/request-a-quote/'];
 const titles=new Set();
 for(const path of paths){const r=await fetch(base+path);assert.equal(r.status,200,path);const html=await r.text();assert.match(html,/<h1[ >]/);assert.match(html,/name="description"/);assert.match(html,/rel="canonical"/);assert.match(html,path==='/request-a-quote/'?/noindex/:/index, follow/);const title=html.match(/<title>(.*?)<\/title>/)?.[1];assert(title);assert(!titles.has(title),'Unique title '+path);titles.add(title);assert(!/Add to cart|Buy now/i.test(html));
+ if(path==='/request-a-quote/'){assert.match(html,/name="region"/);assert.match(html,/name="role"/)}
+ if(path==='/trade/'){assert.match(html,/name="region"/);assert.match(html,/name="profession"/)}
  const links=[...html.matchAll(/(?:href|src)="(\/[^"#?]*)(?:[?#][^"]*)?"/g)].map(m=>m[1]).filter(v=>!v.startsWith('/@')&&!v.startsWith('/node_modules')&&!v.startsWith('/app/')&&!v.startsWith('/components/')&&!v.startsWith('/__'));
  for(const link of new Set(links)){const linked=await fetch(base+link);assert(linked.status<400,`${path} -> ${link}: ${linked.status}`)}
 }

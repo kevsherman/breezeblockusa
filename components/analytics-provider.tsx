@@ -1,13 +1,11 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
-import { captureAttribution, clearAttribution } from '@/lib/attribution';
-import { category, consentCommand, consented, enabledHost, gpc, item, knownProduct, safePath, track } from '@/lib/analytics';
+import { campaignFromLocation, captureAttribution, clearAttribution, saveGaId } from '@/lib/attribution';
+import { category, clearAnalyticsStorage, clearGaCookies, consentCommand, consented, enabledHost, flushPendingEvents, getConsentChoice, gpc, item, knownProduct, normalizePath, pageFields, recordPageViewPath, requestGaIds, resetPageViewDedup, safePath, setConsentChoice, setGooglePageContext, track } from '@/lib/analytics';
 import { products, productPath } from '@/lib/catalog';
 
 let loaded = false;
-let lastPage = '';
-const consentKey = 'bb_analytics_consent';
 function loadGtm() {
  if (loaded || !consented() || location.hostname !== 'breezeblockusa.com') return;
  loaded = true;
@@ -18,30 +16,39 @@ function loadGtm() {
  document.head.appendChild(script);
 }
 function page() {
- const path = safePath(location.pathname);
- if (lastPage === path) return;
- lastPage = path;
- track('page_view', { page_location: `https://breezeblockusa.com${path}`, page_title: path });
- if (path === '/inspiration/') track('view_gallery');
- if (path === '/delivery/') track('view_shipping');
+ if (!consented()) return;
+ const navigation = normalizePath(location.pathname); // Use the actual route for deduplication, never the /other/ reporting bucket.
+ const previous = recordPageViewPath(navigation);
+ if (previous === null) return;
+ const referrer = previous ? `https://breezeblockusa.com${safePath(previous)}` : document.referrer;
+ captureAttribution();
+ const fields = pageFields(navigation, referrer);
+ setGooglePageContext(fields, campaignFromLocation());
+ loadGtm();
+ track('page_view', fields);
+ flushPendingEvents();
+ if (fields.page_location.endsWith('/inspiration/')) track('view_gallery');
+ if (fields.page_location.endsWith('/delivery/')) track('view_shipping');
 }
 export default function AnalyticsProvider() {
  const pathname = usePathname();
  const [choice, setChoice] = useState<'granted' | 'denied' | null>(null);
  const [open, setOpen] = useState(false);
  useEffect(() => {
-  try { const stored = localStorage.getItem(consentKey); queueMicrotask(() => setChoice(gpc() ? 'denied' : stored === 'granted' || stored === 'denied' ? stored : null)); } catch { queueMicrotask(() => setChoice(null)); }
   consentCommand('denied', 'default');
-  if (consented()) { consentCommand('granted', 'update'); captureAttribution(); loadGtm(); page(); }
+  const stored = getConsentChoice();
+  if (gpc()) { setConsentChoice('denied'); clearAttribution(); clearAnalyticsStorage(); clearGaCookies(); }
+  queueMicrotask(() => setChoice(gpc() ? 'denied' : stored));
+  if (consented()) { consentCommand('granted', 'update'); page(); loadGtm(); requestGaIds(saveGaId); }
   const onOpen = () => setOpen(true);
   window.addEventListener('breezeblock:cookie-settings', onOpen);
   return () => window.removeEventListener('breezeblock:cookie-settings', onOpen);
  }, []);
- useEffect(() => { if (consented()) { captureAttribution(); page(); } }, [pathname]);
+ useEffect(() => { page(); }, [pathname]);
  useEffect(() => {
   const onClick = (event: MouseEvent) => {
-   const target = event.target as Element;
-   const link = target.closest('a[href]') as HTMLAnchorElement | null;
+   if (!(event.target instanceof Element)) return;
+   const link = event.target.closest('a[href]') as HTMLAnchorElement | null;
    if (!link) return;
    const href = link.getAttribute('href') || '';
    const path = link.pathname;
@@ -62,11 +69,11 @@ export default function AnalyticsProvider() {
  }, []);
  function choose(value: 'granted' | 'denied') {
   if (value === 'granted' && gpc()) return;
-  try { localStorage.setItem(consentKey, value); } catch {}
+  setConsentChoice(value);
   setChoice(value); setOpen(false);
   consentCommand(value, 'update');
-  if (value === 'granted') { captureAttribution(); loadGtm(); lastPage = ''; page(); window.dispatchEvent(new Event('breezeblock:analytics-consent-granted')); }
-  else { clearAttribution(); lastPage = ''; document.cookie.split(';').forEach(part => { const name = part.trim().split('=')[0]; if (/^_ga(?:_|$)/.test(name)) document.cookie = `${name}=; Max-Age=0; path=/`; }); if (loaded) location.reload(); }
+  if (value === 'granted') { resetPageViewDedup(); page(); loadGtm(); requestGaIds(saveGaId); window.dispatchEvent(new Event('breezeblock:analytics-consent-granted')); }
+  else { clearAttribution(); clearAnalyticsStorage(); clearGaCookies(); resetPageViewDedup(); if (loaded) location.reload(); }
  }
  if (!enabledHost() || (choice !== null && !open)) return null;
  return <div className="cookie-preferences" role="dialog" aria-modal="false" aria-label="Analytics preferences"><p>We use optional analytics to understand how visitors use the site. Your choice won’t affect enquiries. {gpc() ? 'Your browser’s Global Privacy Control keeps analytics off.' : ''}</p><div><button type="button" onClick={() => choose('denied')}>Decline analytics</button><button type="button" disabled={gpc()} onClick={() => choose('granted')}>Accept analytics</button>{choice !== null && <button type="button" onClick={() => setOpen(false)}>Close</button>}</div></div>;

@@ -2,74 +2,104 @@
 
 ## Architecture
 
-`components/analytics-provider.tsx` is the single browser initializer. It loads GTM-MDG6FWHM only on `breezeblockusa.com` after analytics consent. `lib/analytics.ts` owns typed event names, product mapping, URL allowlisting, consent checks and data-layer clearing. No standalone GA4 script is installed. GA4 Measurement ID is G-HQ2HY4QM83 and reporting currency is USD. The form emits `generate_lead` only after the D1 API confirms a saved enquiry. IDs are deduplicated in the form and session storage. This is a quote-led business; events contain no prices or transaction values.
+`components/analytics-provider.tsx` is the single browser initializer. `lib/analytics.ts` owns consent checks, route and referrer sanitization, typed event names, catalogue IDs, categorical values, page-view deduplication and data-layer clearing. GTM-MDG6FWHM loads only on `breezeblockusa.com` after analytics consent. Local debug mode records data-layer events without loading GTM. The existing GTM Google tag targets GA4 Measurement ID `G-HQ2HY4QM83`; there is no second standalone GA4 tag. Currency is USD. This is a quote-based business, so no price or transaction value is sent.
 
-Every event first pushes `{ecommerce:null, ...cleared parameters}` and then its payload. GTM must use the `ecommerce.items` array for ecommerce events. The item fields come only from `data/catalog.json`: `item_id` is the stable catalogue ID, `item_name` the catalogue title, `item_category` the pattern, and `item_variant` the size and finish. Catalogue list metadata uses `item_list_id` and `item_list_name`.
+Each event is preceded by a data-layer push that clears all prior event parameters and sets `ecommerce: null`. Product events use `ecommerce.items`, with stable IDs from `data/catalog.json`. List events include `item_list_id` and `item_list_name` both at the event level and on each item. The dynamic GA4 event tag must read the event name from the custom event trigger and read ecommerce items from `ecommerce.items`.
 
 ## Consent and privacy
 
-The first visit presents Accept and Decline. The footer Cookie settings button reopens the preference UI. The decision is stored in `localStorage` as `bb_analytics_consent`. Google Consent Mode defaults to denied before loading GTM; analytics storage is updated only after acceptance. Ad storage, ad user data and ad personalization remain denied. Global Privacy Control overrides an earlier grant. Withdrawal stops site event emission, clears first-party attribution and GA cookies, and reloads the page to unload GTM. Forms work without consent.
+The accessible first-visit interface offers Accept and Decline; the footer Cookie settings button reopens it. The choice is stored in `bb_analytics_consent` in localStorage, with an in-memory session fallback if storage is unavailable. Global Privacy Control forces denial. Forms do not depend on consent.
 
-Attribution is stored on the visitor device only with consent for up to 90 days; a validated snapshot is retained with a submitted enquiry until that enquiry is deleted. It records first touch and latest non-direct touch: constrained UTM source, medium, campaign, content and term; an allowlisted landing path; referring hostname; and acquisition time. GA client and session IDs are collected from first-party cookies when available. The D1 `enquiries.attribution` column holds the validated snapshot for a successful enquiry. No IP-derived project region or advertising identifiers are used. Apply `drizzle/0002_analytics_attribution.sql` before deploying the new API route. Existing enquiry payloads without attribution continue to work.
+Before GTM starts, the page queues Google's supported `gtag('consent','default', …)` command using the `Arguments` data-layer format. All four Consent Mode v2 fields default to denied. On grant, it queues `gtag('consent','update', …)` and a global `gtag('set', …)` with sanitized page fields and validated campaign parameters. Only then is the `gtm.js` startup event queued. The manually generated `page_view` follows startup; product and form events wait until the current route has a sanitized page context, then flush after that page view. Advertising storage, user-data and personalization consent remain denied. The supported [Google implementation guide](https://developers.google.com/tag-platform/security/guides/consent) describes this ordering. If consent management is moved into a GTM template later, use `setDefaultConsentState` and `updateConsentState` on the Consent Initialization trigger, not a Custom HTML tag or queued `gtag` call; see [Google's GTM consent APIs](https://developers.google.com/tag-platform/tag-manager/templates/consent-apis).
 
-The analytics layer sends no form fields, contact values, project notes, raw search queries, arbitrary URLs, or query strings. Page locations use an allowlisted canonical path and page titles use that path. Contact clicks send only `email` or `phone`. Outbound link URLs are not tracked. The catalogue's existing shareable search query remains in the browser URL, so GTM's automatic collection of `page_location`, `page_referrer`, page title, and outbound links must be disabled or overridden as described below.
+Withdrawal immediately stops site events, updates consent to denied, removes attribution and tracked-lead storage, expires `_ga` cookies at host and `breezeblockusa.com` domain scope, and reloads to unload GTM. The preference remains denied. Analytics storage failures are contained and cannot stop a form submission. When GPC is enabled, analytics is denied and existing storage is cleared on initialization.
+
+`page_location`, `page_title` and `page_referrer` are sanitized on every site event and set globally for the Google tag before it loads. Known paths retain their canonical path with a trailing slash; query strings and fragments are stripped. Unknown paths become `/other/` for reporting but remain distinct for page-view deduplication. External referrers are reduced to their validated registrable domain and an empty path. Internal referrers use allowlisted paths. No contact details, form values, notes, raw catalogue search terms, click URLs or unrestricted outbound links are sent. The existing catalogue search query can remain in the browser URL for sharing. **The GTM and GA4 configuration checks below are a release gate** because a tag that overrides the global settings or GA4 Enhanced Measurement can still collect browser URLs automatically.
+
+## First-party attribution
+
+With consent, a first touch and latest non-direct touch are retained on the visitor device for up to 90 days. Each touch contains validated UTM source, medium, campaign, content and term, an allowlisted landing path, a sanitized referring domain, and an acquisition timestamp. Tokens are converted to slugs, limited to 80 characters, and reject email syntax, URLs and long digit runs. Internal navigation and form submission do not replace the latest non-direct touch. A later visit with a new valid campaign or external referrer updates latest, while first remains unchanged. GA client and session IDs are requested through the documented `gtag('get', 'G-HQ2HY4QM83', 'client_id'/'session_id', callback)` API after consent and used only if returned and validated; cookie-format parsing is not used. See the [Google tag API](https://developers.google.com/tag-platform/gtagjs/reference).
+
+On a successful enquiry, D1 stores a validated attribution snapshot in nullable `enquiries.attribution`. It remains with the enquiry until that enquiry is deleted. Existing payloads without attribution are accepted. No location is inferred from IP address and no advertising identifiers are introduced.
 
 ## Event dictionary
 
-| Event | Trigger | Parameters |
+| Event | Trigger | Main parameters |
 | --- | --- | --- |
-| `page_view` | One per consented path navigation | sanitized `page_location`, `page_title` |
-| `view_item_list` | Catalogue or pattern grid rendered | `item_list_id`, `item_list_name`, `ecommerce.items` |
-| `select_item` | Product link in grid clicked | list metadata, one item |
-| `view_item` | Product gallery rendered | product categories, one item |
-| `select_variant` | Different size or finish link clicked | selected product categories, one item |
-| `view_gallery` | Inspiration page viewed | none |
-| `view_shipping` | Delivery page viewed | none |
-| `request_quote_click` | Quote or technical enquiry CTA clicked | `lead_type`, `cta_location`, known product categories |
-| `sample_request_click` | Sample enquiry CTA clicked | `lead_type`, `cta_location`, known product categories |
-| `trade_application_click` | Trade application anchor clicked | `lead_type`, `cta_location` |
-| `form_start` | First meaningful form change | `form_type`, `lead_type` |
-| `form_error` | Native validation or submission failure | `form_type`, `lead_type`, `error_type` |
-| `generate_lead` | D1 persistence confirmed by API | `form_type`, `lead_type`, known product and project categories |
-| `contact_click` | Email or telephone link clicked | `contact_type`, `cta_location` |
-| `catalog_filter` | Pattern, size, finish or sort changed | `filter_type`, `filter_value` |
-| `catalog_search` | At least three characters searched and field blurred | `search_category` (results/no_results) |
+| `page_view` | One per consented route navigation | safe page fields |
+| `view_item_list` | Catalogue or pattern grid viewed | list metadata, `ecommerce.items` |
+| `select_item` | Product link in a grid clicked | list metadata, selected item |
+| `view_item` | Product page viewed | product categories, selected item |
+| `select_variant` | Product size or finish link clicked | selected item and categories |
+| `view_gallery` | Inspiration page viewed | safe page fields |
+| `view_shipping` | Delivery page viewed | safe page fields |
+| `request_quote_click` | Quote or technical CTA clicked | lead type, CTA location, known product categories |
+| `sample_request_click` | Sample CTA clicked | lead type, CTA location, known product categories |
+| `trade_application_click` | Trade application CTA clicked | lead type, CTA location |
+| `form_start` | First meaningful form change | form type, actual lead type |
+| `form_error` | One native-validation error per attempt, or failed submission | form type, lead type, error category |
+| `generate_lead` | D1 save confirmed; once per request ID | lead type, form type, validated product, state and customer categories |
+| `contact_click` | Email or telephone link clicked | contact type and CTA location |
+| `catalog_filter` | Fixed catalogue filter or sort changed | filter type and value |
+| `catalog_search` | Search with at least three characters, on blur | results/no_results category; no search text |
 
-## Parameter dictionary
+`breezeblock:quote-saved` remains the functional success event. A submit click or rejected API response never produces `generate_lead`. The browser uses in-memory and consented session deduplication; no analytics deduplication identifier is stored when consent is denied. The D1 API's request-ID idempotency remains authoritative for persistence.
 
-The eleven existing top-level GTM Data Layer Variables are `lead_type`, `product_pattern`, `product_size`, `product_finish`, `project_region`, `customer_type`, `cta_location`, `form_type`, `error_type`, `filter_type`, and `filter_value`. Accepted values: `lead_type` = quote/trade/samples/technical; pattern = catalogue pattern name; size = Small/Large; finish = White/Grey; region = Washington/Oregon/Idaho/Montana/Other; `cta_location` = header/footer/product/catalog/content; `form_type` = contact/trade; `error_type` = validation/timeout/submission; `filter_type` = pattern/size/finish/sort; filter value = the corresponding fixed UI option; customer type is reserved and currently omitted. Additional safe parameters: `contact_type` = email/phone, `search_category` = results/no_results, `item_list_id` = catalog or a known pattern slug, `item_list_name` = Catalogue/Pattern collection, and sanitized `page_location`/`page_title`. Missing values are omitted, never guessed.
+## Parameter and GTM variable dictionary
 
-Example product selection (preceded by a clearing push):
+The existing GTM Data Layer Variables are top-level keys:
+
+| Key | Accepted values |
+| --- | --- |
+| `lead_type` | quote, trade, samples, technical |
+| `product_pattern` | one of the eight catalogue pattern names |
+| `product_size` | Small, Large |
+| `product_finish` | White, Grey |
+| `project_region` | Washington, Oregon, Idaho, Montana, Other (visitor-selected) |
+| `customer_type` | homeowner, architect_designer, builder_contractor, other_trade, other |
+| `cta_location` | header, footer, product, catalog, content |
+| `form_type` | contact, trade |
+| `error_type` | validation, timeout, submission |
+| `filter_type` | pattern, size, finish, sort |
+| `filter_value` | corresponding fixed UI option; never free text |
+
+Create additional Version 2 Data Layer Variables with the **exact** names `contact_type`, `search_category`, `item_list_id`, `item_list_name`, `page_location`, `page_title` and `page_referrer`. Values are `email`/`phone`, `results`/`no_results`, `catalog` or `pattern_<catalogue slug>`, `Catalogue`/`Pattern collection`, canonical safe URL, safe path label, and sanitized referrer origin/path. Configure the dynamic GA4 event tag to map all relevant top-level keys, including these seven, as event parameters. Set Google tag configuration fields for `page_location`, `page_title`, `page_referrer` and `send_page_view=false` from the sanitized variables or equivalent constants. In the event tag, enable ecommerce data from `ecommerce.items`; list metadata is also carried on each item. Do not map raw Page URL, Referrer, Click URL, Search Term, Form, Query or user-provided-data variables.
+
+Example data layer sequence:
 
 ```js
-{ event: 'select_item', currency: 'USD', item_list_id: 'catalog', item_list_name: 'Catalogue', ecommerce: { items: [{ item_id: '9643924881721', item_name: 'Large White Four Leaf Breeze Block', item_category: 'Four Leaf', item_variant: 'Large White' }] } }
+{ ecommerce: null, lead_type: undefined, product_pattern: undefined /* all event keys cleared */ }
+{ event: 'select_item', currency: 'USD', page_location: 'https://breezeblockusa.com/breeze-blocks/', page_title: '/breeze-blocks/', page_referrer: 'https://google.com/', item_list_id: 'catalog', item_list_name: 'Catalogue', ecommerce: { items: [{ item_id: '9643924881721', item_name: 'Large White Four Leaf Breeze Block', item_category: 'Four Leaf', item_variant: 'Large White', item_list_id: 'catalog', item_list_name: 'Catalogue' }] } }
+{ ecommerce: null /* all event keys cleared */ }
+{ event: 'generate_lead', currency: 'USD', lead_type: 'quote', form_type: 'contact', product_pattern: 'Four Leaf', product_size: 'Large', product_finish: 'White', project_region: 'Washington', customer_type: 'architect_designer', page_location: 'https://breezeblockusa.com/request-a-quote/', page_title: '/request-a-quote/', page_referrer: 'https://breezeblockusa.com/breeze-blocks/' }
 ```
 
-Example conversion:
+## GTM and GA4 release configuration
 
-```js
-{ event: 'generate_lead', currency: 'USD', lead_type: 'quote', form_type: 'contact', product_pattern: 'Four Leaf', product_size: 'Large', product_finish: 'White', project_region: 'Washington' }
-```
+1. Keep the existing base Google tag and dynamic GA4 event tag; do not add another base tag. Require `analytics_storage=granted` for every GA4 tag. Disable the base tag's automatic `send_page_view`. Map its page fields to sanitized variables; configuration-scope values can override the site's global `gtag('set')` values. Verify this in Tag Assistant.
+2. Disable GA4 Enhanced Measurement page views on history changes, site search, form interaction and outbound click collection. Google's [page-view guide](https://developers.google.com/analytics/devguides/collection/ga4/views) notes that history-change page views can continue even when `send_page_view=false`. Only the manual `page_view` should fire. Other automatically collected events must use the same sanitized page fields. No tag may send raw URL query strings or catalogue search text.
+3. Map GA4 campaign source, medium, name, content and term only from the validated global campaign fields if needed. Do not create a second source of raw `utm_*` variables. The [Google configuration reference](https://developers.google.com/analytics/devguides/collection/ga4/reference/config) documents these fields and page-field precedence.
+4. Register relevant event-scoped custom dimensions in GA4 Admin for the event parameters above, plus item-scoped dimensions only when needed for reporting. Mark `generate_lead` as a key event. Do not mark CTA clicks or form starts as conversions.
+5. In Tag Assistant and DebugView verify exactly one page view per navigation, no duplicate event tags, correct item/list arrays, consent ordering, and that every GA4 request has only sanitized page fields. Treat any raw URL or query in an automatic hit as a release blocker.
 
-## Required GTM and GA4 configuration before release
+## Testing and local debug
 
-1. Keep the existing base Google Analytics tag and dynamic GA4 event tag. Do not add another GA4 base tag. Set the base tag to require `analytics_storage=granted` and **disable automatic `send_page_view`**. Fire the dynamic event tag only for the named site events, including the manually sent `page_view`, and require analytics consent on every analytics tag.
-2. Disable GA4 Enhanced Measurement automatic page views, site search, form interactions and outbound clicks. Disable automatic collection of raw `page_location`/`page_referrer`/page title from the base tag. Map the sanitized `page_location` and `page_title` variables from the data layer for `page_view`. Do not configure any URL, query, link URL, click text, search term or form field variables as event parameters. Do not use user-provided data collection or advertising features.
-3. Configure ecommerce items from `ecommerce.items` only for the product events. Verify the clearing push removes prior `ecommerce` and all irrelevant top-level parameters in Tag Assistant. Verify no duplicate `page_view` is emitted by GTM or GA4.
-4. In GA4 Admin, register event-scoped custom dimensions for the eleven configured parameters that are used, plus `contact_type` and `search_category` if reporting needs them. Register `item_category` and `item_variant` as item-scoped dimensions only if GA4 reporting requires them. Mark `generate_lead` as a key event. Do not mark CTA clicks or form starts as key events.
+Run `node scripts/test-analytics.mjs`, `node scripts/test-analytics-persistence.mjs`, `node scripts/test-catalog.mjs`, `node scripts/test-notifications.mjs`, `node scripts/test-smoke.mjs`, `npx tsc --noEmit`, `npm run lint` and `npm run build`. The catalogue and smoke tests need a local Vinext server and local D1 migrations; they use synthetic `.invalid` emails and do not send email. On localhost, set `localStorage.bb_analytics_debug='true'` and reload to inspect the data layer without loading production GTM. Remove that key to disable debug.
 
-## Testing
+Browser QA should cover accept, decline, withdrawal, GPC, unavailable storage, navigation, catalogue/product/form events, and the network before and after consent. Tag Assistant should show consent default and update before the `gtm.js` event and the first `page_view`. DebugView should show one confirmed lead per saved ID. No test enquiries should be sent to production without approval.
 
-On a staging or preview setup, use Tag Assistant to inspect the data layer and Network to confirm zero requests to Google before acceptance. Check accept, decline, withdrawal, GPC, navigation, all catalogue/product interactions, errors and a local D1 success. In GA4 DebugView verify one page view per path and one `generate_lead` per saved ID. Inspect request payloads for names, emails, telephone numbers, addresses, notes, search strings, URL queries and referrers. Test on production only with synthetic non-customer traffic after review. For local data-layer debug, run `localStorage.setItem('bb_analytics_debug','true')` on localhost and reload; this never loads GTM. Remove with `localStorage.removeItem('bb_analytics_debug')`.
+## Sites D1 deployment and rollback
 
-## Deployment and rollback
+The tracked [.openai/hosting.json](.openai/hosting.json) binds production D1 as `DB`. The installed Sites storage workflow (`sites/references/storage.md`) states that hosted migrations from `drizzle/` are applied **before the new Worker is uploaded**. Local D1 and hosted D1 are separate. Migration `0002_analytics_attribution.sql` adds a nullable column and has no backfill or destructive statement.
 
-Review and publish the GTM settings before app deployment, apply migration `0002` once, then deploy the app. Verify Tag Assistant and DebugView before declaring complete. Rollback the app and GTM workspace version if needed. Leave the nullable attribution column in place on rollback; dropping it would destroy stored acquisition data.
+After PR review, the release operator should: (1) verify and publish the GTM settings above; (2) build and package the reviewed commit with the Sites source workflow; (3) save the Site version and deploy it through Sites; (4) confirm migration 0002 applied successfully and the deployment reached succeeded; (5) perform consent and form smoke checks, Tag Assistant and DebugView. Do not run Wrangler `--remote` manually as a substitute for the Sites release sequence. If migration fails, Sites should not upload the new Worker; inspect the failed deployment and migration state before retrying. The API also has a narrow older-schema fallback: if an insert fails specifically because the attribution column is absent, it saves the enquiry in the existing schema with validated attribution in the legacy payload. This protects enquiry submission if a Worker and migration are briefly out of order.
+
+Rollback the Worker version and GTM workspace version if needed. Leave nullable column 0002 in place; dropping it would delete acquisition data. A failed deployment may already have applied the migration, so inspect status before retrying rather than editing an applied SQL file.
 
 ## SEO audit
 
-The sitemap includes public content and all 24 products, but excludes `/privacy/` and `/request-a-quote/`; the latter is intentionally noindex. `robots.txt` blocks the quote page and API. Product pages have unique metadata, canonical URLs and Product schema. `publicLaunch` is currently hard-coded true, so the site exposes index/follow even if launch controls expect private/noindex; the existing smoke test expects noindex and will fail until that policy is reconciled. Canonicals use non-www HTTPS. No explicit HTTP-to-HTTPS or www-to-non-www redirect is in this repository; verify host-level redirects and public indexing settings before launch.
+The sitemap lists public content and all 24 products; it excludes privacy and the intentionally noindex quote page. `robots.txt` blocks the API and quote page. Product pages have unique metadata, canonical URLs and Product schema. The Site is currently public and `publicLaunch=true`, so the smoke test checks `index, follow` on public pages and `noindex` on the quote page. Canonicals use non-www HTTPS. No HTTP-to-HTTPS or www-to-non-www redirect is defined in this repository; verify host-level redirects before release.
 
 ## Future integrations
 
-Join D1 enquiry IDs and consented attribution to HubSpot deals after the CRM data model and retention policy are agreed. Connect Google Search Console to the canonical domain to monitor indexing. Consider Microsoft Clarity only as a separately consent-gated integration with masking and its own privacy review.
+Join D1 enquiry IDs and consented attribution to HubSpot deal and won-revenue records after the CRM data model is agreed. Connect Google Search Console for indexing reports. Consider Microsoft Clarity only as a separately consent-gated integration with masking and its own privacy review.
