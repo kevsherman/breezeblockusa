@@ -1,22 +1,24 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { usePathname } from 'next/navigation';
-import { campaignFromLocation, captureAttribution, clearAttribution, saveGaId } from '@/lib/attribution';
-import { category, clearAnalyticsStorage, clearGaCookies, consentCommand, consented, enabledHost, flushPendingEvents, getConsentChoice, gpc, item, knownProduct, normalizePath, pageFields, recordPageViewPath, requestGaIds, resetPageViewDedup, safePath, setConsentChoice, setDefaultAnalyticsAllowed, setGooglePageContext, track } from '@/lib/analytics';
+import { campaignFromLocation, captureAttribution, saveGaId } from '@/lib/attribution';
+import { category, enabledHost, flushPendingEvents, item, knownProduct, normalizePath, pageFields, recordPageViewPath, requestGaIds, safePath, setGooglePageContext, track } from '@/lib/analytics';
 import { products, productPath } from '@/lib/catalog';
 
 let loaded = false;
 function loadGtm() {
- if (loaded || !consented() || location.hostname !== 'breezeblockusa.com') return;
+ if (loaded || location.hostname !== 'breezeblockusa.com') return;
  loaded = true;
  window.dataLayer ||= [];
+ // Analytics is always enabled; advertising storage and use remain disabled.
+ window.gtag?.('consent', 'default', { analytics_storage: 'granted', ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied' });
  window.dataLayer.push({ 'gtm.start': Date.now(), event: 'gtm.js' });
  const script = document.createElement('script'); script.async = true;
  script.src = 'https://www.googletagmanager.com/gtm.js?id=GTM-MDG6FWHM';
  document.head.appendChild(script);
 }
 function page() {
- if (!consented()) return;
+ if (!enabledHost()) return;
  const navigation = normalizePath(location.pathname); // Use the actual route for deduplication, never the /other/ reporting bucket.
  const previous = recordPageViewPath(navigation);
  if (previous === null) return;
@@ -30,23 +32,9 @@ function page() {
  if (fields.page_location.endsWith('/inspiration/')) track('view_gallery');
  if (fields.page_location.endsWith('/delivery/')) track('view_shipping');
 }
-export default function AnalyticsProvider({optOut}:{optOut:boolean}) {
+export default function AnalyticsProvider() {
  const pathname = usePathname();
- const [choice, setChoice] = useState<'granted' | 'denied' | null>(null);
- const [open, setOpen] = useState(false);
- const [ready, setReady] = useState(false);
- useEffect(() => {
-  setDefaultAnalyticsAllowed(optOut);
-  const stored = getConsentChoice();
-  if (gpc()) { setConsentChoice('denied'); clearAttribution(); clearAnalyticsStorage(); clearGaCookies(); }
-  const active=consented();
-  consentCommand(active ? 'granted' : 'denied', 'default');
-  queueMicrotask(() => { setChoice(gpc() ? 'denied' : stored); setReady(true); });
-  if (active) { page(); loadGtm(); requestGaIds(saveGaId); if (optOut && stored === null) window.dispatchEvent(new Event('breezeblock:analytics-consent-granted')); }
-  const onOpen = () => setOpen(true);
-  window.addEventListener('breezeblock:cookie-settings', onOpen);
-  return () => window.removeEventListener('breezeblock:cookie-settings', onOpen);
- }, [optOut]);
+ useEffect(() => { page(); requestGaIds(saveGaId); }, []);
  useEffect(() => { page(); }, [pathname]);
  useEffect(() => {
   const onClick = (event: MouseEvent) => {
@@ -70,14 +58,5 @@ export default function AnalyticsProvider({optOut}:{optOut:boolean}) {
   document.addEventListener('click', onClick);
   return () => document.removeEventListener('click', onClick);
  }, []);
- function choose(value: 'granted' | 'denied') {
-  if (value === 'granted' && gpc()) return;
-  setConsentChoice(value);
-  setChoice(value); setOpen(false);
-  consentCommand(value, 'update');
-  if (value === 'granted') { resetPageViewDedup(); page(); loadGtm(); requestGaIds(saveGaId); window.dispatchEvent(new Event('breezeblock:analytics-consent-granted')); }
-  else { clearAttribution(); clearAnalyticsStorage(); clearGaCookies(); resetPageViewDedup(); if (loaded) location.reload(); }
- }
- if (!enabledHost() || !ready || (!open && (optOut || choice !== null))) return null;
- return <div className="cookie-preferences" role="dialog" aria-modal="false" aria-label="Analytics preferences"><p>{optOut ? 'Analytics are on to help us understand site use. You can turn them off at any time.' : 'Choose whether to allow optional analytics. Your choice won’t affect enquiries.'} {gpc() ? 'Your browser’s Global Privacy Control keeps analytics off.' : ''}</p><div><button type="button" onClick={() => choose('denied')}>Turn off analytics</button><button type="button" disabled={gpc()} onClick={() => choose('granted')}>Allow analytics</button>{(choice !== null || optOut) && <button type="button" onClick={() => setOpen(false)}>Close</button>}</div></div>;
+ return null;
 }
