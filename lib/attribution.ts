@@ -1,4 +1,4 @@
-import { consented, safePageReferrer, safePath } from './analytics';
+import { enabledHost, safePageReferrer, safePath } from './analytics';
 
 const MAX_AGE = 90 * 86400000;
 export const isCampaignToken = (value: string) => value === '' || (/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(value) && !/\d{7,}/.test(value));
@@ -10,11 +10,11 @@ export function campaignFromLocation(): Pick<Touch, 'source'|'medium'|'campaign'
  try { const q = new URLSearchParams(location.search); return { source: campaign(q.get('utm_source')), medium: campaign(q.get('utm_medium')), campaign: campaign(q.get('utm_campaign')), content: campaign(q.get('utm_content')), term: campaign(q.get('utm_term')) }; } catch { return { source: '', medium: '', campaign: '', content: '', term: '' }; }
 }
 export function readAttribution(): Attribution {
- if (!consented()) return {};
+ if (!enabledHost()) return {};
  try { const value = JSON.parse(localStorage.getItem('bb_attribution_v2') || '{}') as Attribution; const now = Date.now(); return value.first && now - value.first.acquiredAt <= MAX_AGE && value.first.acquiredAt <= now ? value : {}; } catch { return {}; }
 }
 export function captureAttribution(): Attribution {
- if (!consented()) return {};
+ if (!enabledHost()) return {};
  const current = readAttribution();
  try {
   const utm = campaignFromLocation();
@@ -30,7 +30,6 @@ export function captureAttribution(): Attribution {
  } catch { return current; }
 }
 export function saveGaId(name: 'clientId' | 'sessionId', value: string) {
- if (!consented()) return;
+ if (!enabledHost()) return;
  try { const current = readAttribution(); if (!current.first) return; localStorage.setItem('bb_attribution_v2', JSON.stringify({ ...current, [name]: value })); } catch {}
 }
-export function clearAttribution() { try { localStorage.removeItem('bb_attribution_v2'); } catch {} try { sessionStorage.removeItem('bb_first_source'); } catch {} }

@@ -6,7 +6,7 @@ import { item, track } from '@/lib/analytics';
 export default function CatalogGrid({products,filterable=true}:{products:CatalogProduct[];filterable?:boolean}) {
  const hydrated=useRef(false);
  const listId = filterable ? 'catalog' : products.length ? `pattern_${products[0].patternSlug}` : 'related';
- useEffect(() => { const send = () => track('view_item_list', { item_list_id: listId, item_list_name: filterable ? 'Catalogue' : 'Pattern collection', items: products.map(item) }); send(); window.addEventListener('breezeblock:analytics-consent-granted', send); return () => window.removeEventListener('breezeblock:analytics-consent-granted', send); }, [listId, products, filterable]);
+ useEffect(() => { track('view_item_list', { item_list_id: listId, item_list_name: filterable ? 'Catalogue' : 'Pattern collection', items: products.map(item) }); }, [listId, products, filterable]);
  const [search,setSearch]=useState(''),[pattern,setPattern]=useState('All patterns'),[size,setSize]=useState('All sizes'),[finish,setFinish]=useState('All finishes'),[sort,setSort]=useState('collection'),[expanded,setExpanded]=useState(false);
  useEffect(()=>{
   const restore=()=>{const q=new URLSearchParams(location.search);setSearch(q.get('q')||'');setPattern(patterns.some(p=>p.name===q.get('pattern'))?q.get('pattern')!:'All patterns');setSize(['Small','Large'].includes(q.get('size')||'')?q.get('size')!:'All sizes');setFinish(['White','Grey'].includes(q.get('finish')||'')?q.get('finish')!:'All finishes');setSort(['name','size'].includes(q.get('sort')||'')?q.get('sort')!:'collection');};restore();hydrated.current=true;

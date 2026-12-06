@@ -128,7 +128,7 @@ These are keyword hypotheses, not measured search volumes or a completed competi
 
 ## Measurement and review
 
-Use successful saved enquiries as the conversion, not CTA clicks. The UI emits `breezeblock:quote-saved` with intent only; wire consent-appropriate analytics later without sending names, emails, notes or drawing links. Session attribution currently captures campaign parameters and landing path; it is not cross-device or long-term attribution.
+Use successful saved enquiries as the conversion, not CTA clicks. The UI emits `breezeblock:quote-saved` with intent only; analytics records confirmed saves without sending names, emails, notes or drawing links. Attribution captures validated campaign parameters and landing paths for up to 90 days; it is not cross-device attribution.
 
 Weekly: indexed canonical pages, non-brand query impressions/clicks by page, organic enquiry rate, qualified enquiries by region, quote response time and notification backlog. Monthly: quoted value, wins/losses, actual contribution and hours per order. Use the proposal's **8–12 qualified quotes and 3–5 paid orders** as pilot hypotheses, not a website forecast.
 
